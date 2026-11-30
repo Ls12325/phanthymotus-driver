@@ -90,6 +90,19 @@ docker run -d --name q1-led-debug-<commit> --network host --restart unless-stopp
 `python -m unittest test_led -v`。测试覆盖参数边界、官方响应解析、超时不重试、生命周期不写灯、
 并发与停止顺序，以及独立入口不暴露运动工具。实机灯效验收需由现场人员观察；实际运动测试须另行确认。
 
+2026-11-30 部署记录：运行代码为 `641f2f47`，容器 `q1-led-debug-641f2f47`，
+镜像 `q1-led-debug:641f2f47`，端口 `15760`。基础为 #636 的 bot 镜像
+`release.261130.19bf5d3`，固定摘要
+`sha256:003a3c1b46e40b53903afb7855cee6548293296354261dfc1cca1203f0585ae4`。
+LED 复用已有 SDK 与公共运行时，没有增加运行时依赖；仅本地 schema 测试使用 `jsonschema`。
+调试镜像把 ROS 日志置于可写的 `/tmp/q1-led-ros-logs`，通过丢弃容器 capabilities 后的初始化检查。
+
+本地 LED、状态与动作回归共 82 项：81 通过，1 项 ARM64 DDS 测试在 Windows 跳过。
+机身另以隔离网络验证真实 SDK 请求／响应字段，随后验证 Core 注册、仅暴露 `led`、
+官方服务发现、非法参数拒绝，以及运行文件与提交内容一致。
+现有共享驱动、状态调试与语音容器保持运行；此轮验证未下发有效灯效，也未执行机身动作。
+实际灯效与胸前灯条对应关系仍待现场验收。
+
 ## motion_state 机身状态卡片
 
 在 Motus 添加「启元 Q1 探索版 → motion_state」。参照 Bumi 的只读 `sensor` 卡片，
