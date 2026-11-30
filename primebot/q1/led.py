@@ -49,7 +49,7 @@ def result(state, message, *, accepted=False, command_sent=False, **extra):
 
 
 class LedCard:
-    PREFIX = "led"
+    PREFIX = "chest_led"
 
     def __init__(self, namespace, ros, robot_domain):
         self.domain = robot_domain
@@ -87,7 +87,7 @@ class LedCard:
              "then": {"required": params}} for name, (params, _) in actions.items() if params
         ]
         return tool(self.PREFIX, "actuator",
-                    "启元 Q1 灯带：RGB 常亮、呼吸、闪烁及内置灯效。启动画布不会改变灯光。"
+                    "启元 Q1 胸前灯带：RGB 常亮、呼吸、闪烁及内置灯效。启动画布不会改变灯光。"
                     "灯效请求可能覆盖系统指示，急停、故障或电源告警期间勿执行。"
                     "回执仅表示请求接受，不提供实际颜色回读或灯效完成通知。", schema)
 

@@ -57,6 +57,7 @@ class CommandTests(unittest.TestCase):
     def test_schema_requires_action_parameters_and_has_no_completion_hook(self):
         import jsonschema
         tool = LedCard("test", None, 93).get_tool()
+        self.assertEqual(tool["name"], "chest_led")
         self.assertEqual(tool["type"], "actuator")
         schema = tool["inputSchema"]
         jsonschema.Draft202012Validator.check_schema(schema)
@@ -237,8 +238,9 @@ class CardTests(unittest.TestCase):
 
     def test_debug_bundle_exposes_only_led_and_cannot_route_motion(self):
         bundle = DriverBundle(build_plugins({"ros": {"robot_domain_id": 93}}, "test", None))
-        self.assertEqual([t["name"] for t in bundle.get_all_tools()], ["led"])
-        for name in ("preset_postures", "loco", "motion_state"):
+        self.assertEqual([t["name"] for t in bundle.get_all_tools()], ["chest_led"])
+        self.assertEqual(bundle.dispatch("chest_led", {"action": "info"})["state"], "stopped")
+        for name in ("led", "preset_postures", "loco", "motion_state"):
             self.assertIsNone(bundle.dispatch(name, {"action": "stand_up", "confirm": True}))
 
     def test_standard_build_context_includes_led_imports(self):

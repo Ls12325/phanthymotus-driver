@@ -16,12 +16,17 @@
 
 `info` 返回卡片状态、输出话题与最近读数。driver 默认持续发布电池数据，Motus 的系统动作 `stop` 和 `start` 可以暂停和恢复发布。`battery.state` 为 `waiting` 表示等待首个样本，`live` 表示样本在 5 秒以内，`stale` 表示最后读数已过期。`age_s` 给出样本年龄。 已保存的旧画布需要将 `status` 卡换成 `battery`，并将下游连接指向 `/primebot_q1/battery`。
 
-## led 灯带控制卡片
+## chest_led 胸前灯带控制卡片
 
-`led` 是 `actuator` 卡片，采用现有动作卡的操作下拉框、按操作显示的参数与执行按钮。
+`chest_led` 是 `actuator` 卡片，采用现有动作卡的操作下拉框、按操作显示的参数与执行按钮。
 通过官方 `/aimdk_5Fmsgs/srv/LedStripCommand`（`aimdk_msgs/srv/LedStripCommand`）控制整条灯带；
 接口没有灯区或单颗 LED 地址。本机已通过一次蓝色常亮（RGB 0、0、80）的现场验收，
-确认该接口控制胸前灯条；其他灯效尚未逐项实测。
+确认该接口控制胸前灯条。操作者随后反馈卡片功能测试正常；各内置灯效未单独留存逐项记录。
+
+卡片由初版 `led` 更名为 `chest_led`，行为与参数保持不变，仅暴露新工具名。
+已有画布中的旧 `led` 卡片需移除后重新添加 `chest_led`，并恢复原参数及连接；
+刷新页面只能更新选择列表，不能自动迁移已保存的旧工具名。
+内部 Python 模块和调试入口继续沿用 `led.py`、`deploy/led_debug.py`，不影响公开卡片名称。
 
 | 操作 | 参数 | 含义 |
 | --- | --- | --- |
@@ -61,10 +66,11 @@ DDS 初始化期间返回 `initializing`，本次不排队；连接就绪后需�
 
 `feat/q1-led` 从 `feat/q1-motion-state` 的 `d86273c9` 建立，保留 #584 → #629 → #636 的提交历史。
 LED 增量同时接入 `main.py`、`driver.yaml`、标准 `Dockerfile` 和 `deploy/q1.py` 构建清单，
-未修改任何动作安全门槛。仅推送个人 fork，不更新已有 PR 分支，也不新建 PR。
-未来提交主仓库前应先核对前置 PR 的合并状态，必要时将 LED 增量迁移到已合入的基础上。
+未修改任何动作安全门槛。LED 增量保存在个人 fork 的独立分支，不更新已有 PR 分支。
+提交主仓库时以 `main` 为目标并注明依赖，按 #584 → #629 → #636 → 本卡片 PR 的顺序合并。
+前置 PR 合并后应核对差异；若前置采用 squash／rebase 合并，需要将本卡增量迁移到更新后的 `main`。
 
-机身调试入口 `deploy/led_debug.py` 只注册 `led`，默认端口 `15760`、
+机身调试入口 `deploy/led_debug.py` 只注册 `chest_led`，默认端口 `15760`、
 注册标识 `primebot-q1-led-debug`、显示名称“启元 Q1 灯光卡调试”。
 不注册 `preset_postures`、`loco` 或状态卡，不改变共享驱动的端口与注册。
 该卡没有 DDS 输出，独立入口不创建 Core DDS 上下文；厂商接口使用自己的进程和官方 Fast DDS 配置。
@@ -75,12 +81,12 @@ LED 增量同时接入 `main.py`、`driver.yaml`、标准 `Dockerfile` 和 `depl
 ```bash
 docker build -f deploy/Dockerfile.led-debug \
   --build-arg BASE_IMAGE=<Q1机器人镜像@sha256:摘要> \
-  -t q1-led-debug:<commit> .
-docker run -d --name q1-led-debug-<commit> --network host --restart unless-stopped \
+  -t q1-chest-led-debug:<commit> .
+docker run -d --name q1-chest-led-debug-<commit> --network host --restart unless-stopped \
   -e AGENT_CORE_URL=https://<Core地址>:15678 \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/phanthy-motus/dds-local.xml \
   -v /opt/phanthy-motus/dds-local.xml:/opt/phanthy-motus/dds-local.xml:ro \
-  q1-led-debug:<commit>
+  q1-chest-led-debug:<commit>
 ```
 
 此镜像是基于 bot 镜像增加 LED 文件的本地调试构建，不是 bot 原始发布镜像。
@@ -91,7 +97,7 @@ docker run -d --name q1-led-debug-<commit> --network host --restart unless-stopp
 `python -m unittest test_led -v`。测试覆盖参数边界、官方响应解析、超时不重试、生命周期不写灯、
 并发与停止顺序，以及独立入口不暴露运动工具。实机灯效验收需由现场人员观察；实际运动测试须另行确认。
 
-2026-11-30 部署记录：运行代码为 `641f2f47`，容器 `q1-led-debug-641f2f47`，
+2026-11-30 初版部署记录（更名前）：运行代码为 `641f2f47`，容器 `q1-led-debug-641f2f47`，
 镜像 `q1-led-debug:641f2f47`，端口 `15760`。基础为 #636 的 bot 镜像
 `release.261130.19bf5d3`，固定摘要
 `sha256:003a3c1b46e40b53903afb7855cee6548293296354261dfc1cca1203f0585ae4`。
