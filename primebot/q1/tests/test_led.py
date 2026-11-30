@@ -136,6 +136,19 @@ class TransportTests(unittest.TestCase):
         future.cancel.assert_called_once()
         self.transport.client.remove_pending_request.assert_called_once_with(future)
 
+    def test_discovery_matching_and_reply_share_one_short_deadline(self):
+        clock = [100.0]
+        self.transport.client.service_is_ready.side_effect = lambda: clock[0] >= 100.8
+        self.transport.rclpy.spin_once.side_effect = lambda node, timeout_sec: clock.__setitem__(0, clock[0] + timeout_sec)
+        future = self.transport.client.call_async.return_value
+        future.done.return_value = False
+        with patch("led_robot.time.monotonic", side_effect=lambda: clock[0]):
+            out = self.transport.execute(self.command, 200)
+        self.assertEqual(out["state"], "unknown")
+        self.assertLess(clock[0] - 100, 1.6)
+        self.transport.client.call_async.assert_called_once()
+        future.cancel.assert_called_once()
+
     def test_transport_exception_does_not_claim_failure_to_deliver(self):
         self.transport.client.call_async.side_effect = RuntimeError("DDS failed")
         out = self.execute()
@@ -150,6 +163,8 @@ class CardTests(unittest.TestCase):
         self.card = LedCard("test", None, 93)
         self.process, self.channel = Mock(), Mock()
         self.process.is_alive.return_value = True
+        self.process.terminate.side_effect = lambda: setattr(self.process.is_alive, "return_value", False)
+        self.process.kill.side_effect = lambda: setattr(self.process.is_alive, "return_value", False)
         self.card._worker = (self.process, self.channel, threading.Event())
         self.card._ready = True
         self.card._enabled = True
@@ -157,6 +172,13 @@ class CardTests(unittest.TestCase):
         self.channel.poll.return_value = True
         self.channel.recv.return_value = {"event": "result", "data": response_result(response())}
         self.rgb = {"r": 0, "g": 128, "b": 255}
+
+    def tearDown(self):
+        for name in ("_initializing", "_retiring"):
+            pending = getattr(self.card, name, None)
+            if pending and pending.get("thread") is not None:
+                pending["thread"].join(2)
+                self.assertFalse(pending["thread"].is_alive(), name)
 
     def test_busy_requests_are_rejected_without_queueing(self):
         with self.card._lock:
@@ -206,6 +228,117 @@ class CardTests(unittest.TestCase):
         self.assertEqual(out["state"], "unknown")
         self.channel.send.assert_called_once()
         self.assertIsNone(self.card._worker)
+
+    def test_missing_reply_and_slow_cleanup_stay_below_sync_threshold(self):
+        clock = [100.0]
+        cleanup_entered, cleanup_release = threading.Event(), threading.Event()
+        def poll(timeout=0):
+            clock[0] += timeout
+            return False
+        def cleanup(timeout):
+            cleanup_entered.set()
+            if not cleanup_release.wait(2):
+                raise TimeoutError("cleanup test was not released")
+        self.channel.poll.side_effect = poll
+        self.process.join.side_effect = cleanup
+        try:
+            with patch("led.time.monotonic", side_effect=lambda: clock[0]):
+                out = self.card.dispatch("off", {})
+            self.assertEqual(out["state"], "unknown")
+            self.assertFalse(out["execution_confirmed"])
+            self.assertLess(clock[0] - 100, 3)
+            self.assertTrue(cleanup_entered.wait(1))
+            self.assertEqual(self.card._info()["connection_state"], "stopping")
+            with patch("led.multiprocessing.get_context") as context:
+                self.assertEqual(self.card.dispatch("start", {})["connection_state"], "stopping")
+                self.assertEqual(self.card.dispatch("off", {})["state"], "initializing")
+                context.assert_not_called()
+            self.channel.send.assert_called_once()
+            self.assertLess(self.channel.send.call_args.args[0]["deadline"], 102)
+            self.assertIsNone(self.card._worker)
+        finally:
+            self.process.is_alive.return_value = False
+            cleanup_release.set()
+
+    def test_slow_connection_exhausts_budget_without_sending_or_queueing(self):
+        clock = [100.0]
+        def connect():
+            clock[0] += 2.1
+            return self.channel
+        with patch("led.time.monotonic", side_effect=lambda: clock[0]), \
+                patch.object(self.card, "_connect", side_effect=connect):
+            out = self.card.dispatch("steady", self.rgb)
+        self.assertEqual(out["state"], "unavailable")
+        self.assertFalse(out["command_sent"])
+        self.channel.send.assert_not_called()
+        self.assertIsNone(self.card._last)
+
+    def test_slow_process_start_is_background_and_stop_does_not_replay(self):
+        self.card._worker = None
+        self.card._ready = False
+        entered, release = threading.Event(), threading.Event()
+        peer = Mock()
+        stopping = threading.Event()
+        def launch():
+            entered.set()
+            if not release.wait(2):
+                raise TimeoutError("startup test was not released")
+        self.process.start.side_effect = launch
+        self.process.is_alive.return_value = False
+        with patch("led.multiprocessing.get_context") as context:
+            context.return_value.Pipe.return_value = (self.channel, peer)
+            context.return_value.Event.return_value = stopping
+            context.return_value.Process.return_value = self.process
+            try:
+                began = time.monotonic()
+                out = self.card.dispatch("start", {})
+                self.assertLess(time.monotonic() - began, 1)
+                self.assertEqual(out["state"], "ready")
+                self.assertEqual(out["connection_state"], "initializing")
+                self.assertTrue(entered.wait(1))
+                attempt = self.card._initializing
+                self.assertEqual(self.card.dispatch("steady", self.rgb)["state"], "initializing")
+                self.assertEqual(self.card.dispatch("stop", {})["connection_state"], "stopping")
+                self.assertEqual(self.card.dispatch("start", {})["connection_state"], "stopping")
+                context.return_value.Process.assert_called_once()
+                self.channel.send.assert_not_called()
+            finally:
+                release.set()
+            attempt["thread"].join(2)
+            self.assertFalse(attempt["thread"].is_alive())
+            self.assertIsNone(self.card._worker)
+            self.assertIsNone(self.card._last)
+            self.channel.send.assert_not_called()
+
+    def test_successful_background_start_requires_a_new_explicit_write(self):
+        self.card._worker = None
+        self.card._ready = False
+        entered, release = threading.Event(), threading.Event()
+        def launch():
+            entered.set()
+            if not release.wait(2):
+                raise TimeoutError("startup test was not released")
+        self.process.start.side_effect = launch
+        with patch("led.multiprocessing.get_context") as context:
+            context.return_value.Pipe.return_value = (self.channel, Mock())
+            context.return_value.Event.return_value = threading.Event()
+            context.return_value.Process.return_value = self.process
+            try:
+                self.assertEqual(self.card.dispatch("steady", self.rgb)["state"], "initializing")
+                self.assertTrue(entered.wait(1))
+                attempt = self.card._initializing
+                self.channel.send.assert_not_called()
+            finally:
+                release.set()
+            attempt["thread"].join(2)
+            self.assertFalse(attempt["thread"].is_alive())
+            self.assertIsNone(self.card._initializing)
+            self.channel.send.assert_not_called()
+            self.channel.recv.side_effect = [
+                {"event": "ready"}, {"event": "result", "data": response_result(response())},
+            ]
+            self.assertTrue(self.card.dispatch("steady", self.rgb)["accepted"])
+            self.channel.send.assert_called_once()
 
     def test_start_stop_and_stopped_calls_do_not_change_lights(self):
         self.assertEqual(self.card.dispatch("start", {})["state"], "ready")

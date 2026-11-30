@@ -3,7 +3,7 @@ import os
 import time
 from pathlib import Path
 
-from led import SERVICE, result
+from led import SERVICE, WORKER_TIMEOUT_S, result
 
 
 def response_result(response):
@@ -40,6 +40,7 @@ class LedTransport:
 
     def execute(self, command, deadline):
         sent, future = False, None
+        deadline = min(deadline, time.monotonic() + WORKER_TIMEOUT_S)
         try:
             end = min(deadline, time.monotonic() + 1)
             while not self.client.service_is_ready() and time.monotonic() < end and not self.stopping.is_set():
@@ -60,7 +61,7 @@ class LedTransport:
             # Be conservative if call_async raises after sending to middleware.
             sent = True
             future = self.client.call_async(request)
-            end = min(deadline, time.monotonic() + 3)
+            end = min(deadline, time.monotonic() + WORKER_TIMEOUT_S)
             while not future.done() and time.monotonic() < end and not self.stopping.is_set():
                 self.rclpy.spin_once(self.node, timeout_sec=.05)
             if not future.done():
