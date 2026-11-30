@@ -49,7 +49,7 @@ def result(state, message, *, accepted=False, command_sent=False, **extra):
 
 
 class LedCard:
-    PREFIX = "chest_led"
+    PREFIX = "light"
 
     def __init__(self, namespace, ros, robot_domain):
         self.domain = robot_domain

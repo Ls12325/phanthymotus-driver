@@ -16,15 +16,15 @@
 
 `info` 返回卡片状态、输出话题与最近读数。driver 默认持续发布电池数据，Motus 的系统动作 `stop` 和 `start` 可以暂停和恢复发布。`battery.state` 为 `waiting` 表示等待首个样本，`live` 表示样本在 5 秒以内，`stale` 表示最后读数已过期。`age_s` 给出样本年龄。 已保存的旧画布需要将 `status` 卡换成 `battery`，并将下游连接指向 `/primebot_q1/battery`。
 
-## chest_led 胸前灯带控制卡片
+## light 胸前灯带控制卡片
 
-`chest_led` 是 `actuator` 卡片，采用现有动作卡的操作下拉框、按操作显示的参数与执行按钮。
+`light` 是 `actuator` 卡片，采用现有动作卡的操作下拉框、按操作显示的参数与执行按钮。
 通过官方 `/aimdk_5Fmsgs/srv/LedStripCommand`（`aimdk_msgs/srv/LedStripCommand`）控制整条灯带；
 接口没有灯区或单颗 LED 地址。本机已通过一次蓝色常亮（RGB 0、0、80）的现场验收，
 确认该接口控制胸前灯条。操作者随后反馈卡片功能测试正常；各内置灯效未单独留存逐项记录。
 
-卡片由初版 `led` 更名为 `chest_led`，行为与参数保持不变，仅暴露新工具名。
-已有画布中的旧 `led` 卡片需移除后重新添加 `chest_led`，并恢复原参数及连接；
+卡片统一命名为 `light`，灯效操作与参数保持不变，仅暴露新工具名。
+已有画布中的旧 `led` 或 `chest_led` 卡片需移除后重新添加 `light`，并恢复原参数及连接；
 刷新页面只能更新选择列表，不能自动迁移已保存的旧工具名。
 内部 Python 模块和调试入口继续沿用 `led.py`、`deploy/led_debug.py`，不影响公开卡片名称。
 
@@ -73,12 +73,12 @@ LED 增量同时接入 `main.py`、`driver.yaml`、标准 `Dockerfile` 和 `depl
 提交主仓库时以 `main` 为目标并注明依赖，按 #584 → #629 → #636 → 本卡片 PR 的顺序合并。
 前置 PR 合并后应核对差异；若前置采用 squash／rebase 合并，需要将本卡增量迁移到更新后的 `main`。
 
-机身调试入口 `deploy/led_debug.py` 只注册 `chest_led`，默认端口 `15760`、
+机身调试入口 `deploy/led_debug.py` 只注册 `light`，默认端口 `15760`、
 注册标识 `primebot-q1-led-debug`、显示名称“启元 Q1 灯光卡调试”。
 不注册 `preset_postures`、`loco` 或状态卡，不改变共享驱动的端口与注册。
 该卡没有 DDS 输出，独立入口不创建 Core DDS 上下文；厂商接口使用自己的进程和官方 Fast DDS 配置。
 **同一台机器人只能保留一个可调用的灯光控制实例。** 本分支的标准入口 `main.py` 已包含
-`chest_led`，因此不得与 LED 调试入口同时运行。若标准驱动已经提供 `chest_led`（或旧名 `led`），
+`light`，因此不得与 LED 调试入口同时运行。若标准驱动已经提供 `light`（或旧名 `led`、`chest_led`），
 必须先停止该标准驱动，再启动调试容器；需要保留标准驱动其他卡片时，应直接使用其中的灯光卡，
 不要另启调试实例。仅对卡片调用 `stop` 不会移除其可调用入口，不能作为两个实例并行的隔离措施。
 
@@ -92,18 +92,18 @@ Core 注册及其他控制应用，确认不存在另一套灯光控制入口；
 ```bash
 docker build -f deploy/Dockerfile.led-debug \
   --build-arg BASE_IMAGE=<Q1机器人镜像@sha256:摘要> \
-  -t q1-chest-led-debug:<commit> .
-docker run -d --name q1-chest-led-debug-<commit> --network host --restart unless-stopped \
+  -t q1-light-debug:<commit> .
+docker run -d --name q1-light-debug-<commit> --network host --restart unless-stopped \
   --log-driver local --log-opt max-size=10m --log-opt max-file=3 \
   -e AGENT_CORE_URL=https://<Core地址>:15678 \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/phanthy-motus/dds-local.xml \
   -v /opt/phanthy-motus/dds-local.xml:/opt/phanthy-motus/dds-local.xml:ro \
-  q1-chest-led-debug:<commit>
+  q1-light-debug:<commit>
 ```
 
 此镜像是基于 bot 镜像增加 LED 文件的本地调试构建，不是 bot 原始发布镜像。
 只有满足上述单实例条件才可启动。`CONFIG_PATH` 可指向自定义端口配置。
-正式统一部署前必须先停止独立 LED 调试容器，再启动含 `chest_led` 的标准 Q1 入口。
+正式统一部署前必须先停止独立 LED 调试容器，再启动含 `light` 的标准 Q1 入口。
 
 本地验证（不连接机器人）：先安装 `tests/requirements.txt`，在 `primebot/q1/tests` 执行
 `python -m unittest test_led -v`。测试覆盖参数边界、官方响应解析、超时不重试、生命周期不写灯、
@@ -125,7 +125,7 @@ LED 复用已有 SDK 与公共运行时，没有增加运行时依赖；仅本�
 未追加其他灯效、关灯、恢复或任何机身运动。该人工验收不改变接口能力：
 卡片仍不提供物理灯光回读，运行时 `execution_confirmed=false` 保持不变。
 
-同日更名部署：代码 `4d40eeed`，镜像 `q1-chest-led-debug:4d40eeed`，
+同日曾以 `chest_led` 命名部署：代码 `4d40eeed`，镜像 `q1-chest-led-debug:4d40eeed`，
 容器 `q1-chest-led-debug-4d40eeed`。旧灯光容器已停止，端口和 Core 注册记录沿用原值；
 Core 工具缓存仅含 `chest_led`，只读 `info` 显示官方服务可用，旧 `led` 工具名已不可调用。
 19 项灯光卡测试全部通过。此次更名与部署没有下发灯效或机身运动，其他容器保持运行。

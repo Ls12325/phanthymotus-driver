@@ -13,4 +13,4 @@ cards:
   - { name: battery, type: sensor }
   - { name: preset_postures, type: actuator }
   - { name: motion_state, type: sensor }
-  - { name: chest_led, type: actuator }
+  - { name: light, type: actuator }
