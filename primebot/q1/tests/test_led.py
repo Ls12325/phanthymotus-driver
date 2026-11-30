@@ -168,6 +168,11 @@ class CardTests(unittest.TestCase):
     def test_initialization_does_not_queue_lighting_commands(self):
         self.card._ready = False
         self.channel.poll.return_value = False
+        started = self.card.dispatch("start", {})
+        self.assertEqual(started["state"], "ready")
+        self.assertEqual(started["connection_state"], "initializing")
+        self.assertIsNone(started["service_ready"])
+        self.channel.send.assert_not_called()
         out = self.card.dispatch("steady", self.rgb)
         self.assertEqual(out["state"], "initializing")
         self.channel.send.assert_not_called()
@@ -203,8 +208,12 @@ class CardTests(unittest.TestCase):
         self.assertIsNone(self.card._worker)
 
     def test_start_stop_and_stopped_calls_do_not_change_lights(self):
+        self.assertEqual(self.card.dispatch("start", {})["state"], "ready")
+        self.assertEqual(self.card.dispatch("start", {})["state"], "ready")
         self.card.start()
         self.channel.send.assert_not_called()
+        self.assertEqual(self.card.dispatch("stop", {})["state"], "idle")
+        self.assertEqual(self.card.dispatch("stop", {})["state"], "idle")
         self.card.stop()
         self.card.stop()
         self.channel.send.assert_not_called()

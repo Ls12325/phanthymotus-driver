@@ -47,6 +47,9 @@
 DDS 初始化期间返回 `initializing`，本次不排队；连接就绪后需重新执行。
 并发请求返回 `busy`，不排队覆盖前一个请求。灯效由固件持续播放，`stop` 仅停止卡片，
 不会撤销已下发灯效；需要关灯时明确选择 `off`。
+按执行器生命周期协议，`start` 返回 `state=ready`、`stop` 返回 `state=idle`。
+这里的 ready 仅表示卡片已启用，不代表厂商服务已发现；DDS 状态由 `connection_state` 单独标注，
+可用 `info.service_ready` 查询。生命周期操作不等待灯效响应，也不发送灯效指令。
 
 响应的 `accepted=true` 仅在官方响应 `header.header.code=0` 且 `header.status.value=1` 时成立，
 `execution_confirmed` 始终为 false。超时或发送后断线返回 `state=unknown`、`accepted=null`，
@@ -74,7 +77,15 @@ LED 增量同时接入 `main.py`、`driver.yaml`、标准 `Dockerfile` 和 `depl
 注册标识 `primebot-q1-led-debug`、显示名称“启元 Q1 灯光卡调试”。
 不注册 `preset_postures`、`loco` 或状态卡，不改变共享驱动的端口与注册。
 该卡没有 DDS 输出，独立入口不创建 Core DDS 上下文；厂商接口使用自己的进程和官方 Fast DDS 配置。
-部署前检查端口、Core 标识以及是否已有其他灯光控制实例，避免多个应用轮流修改灯效。
+**同一台机器人只能保留一个可调用的灯光控制实例。** 本分支的标准入口 `main.py` 已包含
+`chest_led`，因此不得与 LED 调试入口同时运行。若标准驱动已经提供 `chest_led`（或旧名 `led`），
+必须先停止该标准驱动，再启动调试容器；需要保留标准驱动其他卡片时，应直接使用其中的灯光卡，
+不要另启调试实例。仅对卡片调用 `stop` 不会移除其可调用入口，不能作为两个实例并行的隔离措施。
+
+并行调试仅适用于共享驱动尚未提供任何灯光卡的情况。启动前必须检查共享驱动的 `tools/list`、
+Core 注册及其他控制应用，确认不存在另一套灯光控制入口；端口不同并不能隔离同一条物理灯带。
+当前机身共享驱动的工具列表为 battery、preset_postures、motion_state、loco，故可使用独立灯光实例。
+本文没有提供跨进程仲裁，部署检查不能替代后续升级时协调灯光实例的启停。
 
 在 `primebot/q1` 目录，以已验证的 Q1 bot 镜像的不可变摘要为基础：
 
@@ -83,6 +94,7 @@ docker build -f deploy/Dockerfile.led-debug \
   --build-arg BASE_IMAGE=<Q1机器人镜像@sha256:摘要> \
   -t q1-chest-led-debug:<commit> .
 docker run -d --name q1-chest-led-debug-<commit> --network host --restart unless-stopped \
+  --log-driver local --log-opt max-size=10m --log-opt max-file=3 \
   -e AGENT_CORE_URL=https://<Core地址>:15678 \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/phanthy-motus/dds-local.xml \
   -v /opt/phanthy-motus/dds-local.xml:/opt/phanthy-motus/dds-local.xml:ro \
@@ -90,8 +102,8 @@ docker run -d --name q1-chest-led-debug-<commit> --network host --restart unless
 ```
 
 此镜像是基于 bot 镜像增加 LED 文件的本地调试构建，不是 bot 原始发布镜像。
-只启动此容器即可，不需要停止或替换共享驱动。`CONFIG_PATH` 可指向自定义端口配置。
-正式统一部署时使用标准 Q1 入口，并停用独立 LED 调试实例以免重复暴露同一能力。
+只有满足上述单实例条件才可启动。`CONFIG_PATH` 可指向自定义端口配置。
+正式统一部署前必须先停止独立 LED 调试容器，再启动含 `chest_led` 的标准 Q1 入口。
 
 本地验证（不连接机器人）：先安装 `tests/requirements.txt`，在 `primebot/q1/tests` 执行
 `python -m unittest test_led -v`。测试覆盖参数边界、官方响应解析、超时不重试、生命周期不写灯、

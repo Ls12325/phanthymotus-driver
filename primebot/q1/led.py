@@ -167,9 +167,13 @@ class LedCard:
             if action == "stop":
                 self._enabled = False
                 self._dispose()
-                return {**self._info(), "message": "已停止卡片；未关灯或恢复旧灯效"}
+                return {**self._info(), "state": "idle", "message": "已停止卡片；未关灯或恢复旧灯效"}
             if action == "start":
                 self._enabled = True
+                self._connect()
+                # Actuator lifecycle readiness is local; it does not mean
+                # vendor discovery is complete or a lighting RPC was sent.
+                return {**self._info(), "state": "ready"}
             if not self._enabled:
                 return self._info() if command is None else result("rejected", "请先启动卡片", code="STOPPED")
             channel = self._connect()
