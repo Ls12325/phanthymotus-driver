@@ -113,6 +113,11 @@ LED 复用已有 SDK 与公共运行时，没有增加运行时依赖；仅本�
 未追加其他灯效、关灯、恢复或任何机身运动。该人工验收不改变接口能力：
 卡片仍不提供物理灯光回读，运行时 `execution_confirmed=false` 保持不变。
 
+同日更名部署：代码 `4d40eeed`，镜像 `q1-chest-led-debug:4d40eeed`，
+容器 `q1-chest-led-debug-4d40eeed`。旧灯光容器已停止，端口和 Core 注册记录沿用原值；
+Core 工具缓存仅含 `chest_led`，只读 `info` 显示官方服务可用，旧 `led` 工具名已不可调用。
+19 项灯光卡测试全部通过。此次更名与部署没有下发灯效或机身运动，其他容器保持运行。
+
 ## motion_state 机身状态卡片
 
 在 Motus 添加「启元 Q1 探索版 → motion_state」。参照 Bumi 的只读 `sensor` 卡片，
