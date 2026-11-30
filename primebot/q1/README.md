@@ -16,6 +16,80 @@
 
 `info` 返回卡片状态、输出话题与最近读数。driver 默认持续发布电池数据，Motus 的系统动作 `stop` 和 `start` 可以暂停和恢复发布。`battery.state` 为 `waiting` 表示等待首个样本，`live` 表示样本在 5 秒以内，`stale` 表示最后读数已过期。`age_s` 给出样本年龄。 已保存的旧画布需要将 `status` 卡换成 `battery`，并将下游连接指向 `/primebot_q1/battery`。
 
+## led 灯带控制卡片
+
+`led` 是 `actuator` 卡片，采用现有动作卡的操作下拉框、按操作显示的参数与执行按钮。
+通过官方 `/aimdk_5Fmsgs/srv/LedStripCommand`（`aimdk_msgs/srv/LedStripCommand`）控制整条灯带；
+接口没有灯区或单颗 LED 地址。现场观察到的胸前灯条与该用途吻合，具体灯效仍需现场验收。
+
+| 操作 | 参数 | 含义 |
+| --- | --- | --- |
+| `steady` | `r`、`g`、`b`，各为 0–255 整数 | RGB 常亮，映射到官方模式 255、period=0 |
+| `breathe` | RGB、`period_ms`（1–65535） | 模式 254；period 是最亮到熄灭的时间，不是完整呼吸周期 |
+| `blink` | RGB、`period_ms`（1–65535） | 模式 255；亮和灭各保持 period，完整循环是其两倍 |
+| `effect` | `effect` 下拉框 | 内置灯效，由固件决定颜色和时序 |
+| `off` | 无 | 单次发送模式 0，关闭灯带 |
+| `info` | 无 | 查询服务连接和最后一次请求，不发送灯效 |
+| `start` / `stop` | 无 | 准备／释放卡片连接；不发送灯效、不关灯、不恢复旧灯效 |
+
+内置灯效包括 `green_flow`（绿色流水）、`rainbow`（彩虹）、`dancing`（律动）、
+`twinkle`（星光闪烁）、`tail_increase`（尾部渐亮）、`tail_decrease`（尾部渐暗）、
+`white_flow`（白色填充）、`white_on`（白色常亮）及 `white_breath`（白色呼吸）。
+不暴露故障、充电或低电告警的专用模式编号，不接受任意原始模式号。
+
+启动驱动或画布不会改变灯光。每个用户灯效请求只调用一次官方服务，既不自动重试也不循环刷新。
+DDS 初始化期间返回 `initializing`，本次不排队；连接就绪后需重新执行。
+并发请求返回 `busy`，不排队覆盖前一个请求。灯效由固件持续播放，`stop` 仅停止卡片，
+不会撤销已下发灯效；需要关灯时明确选择 `off`。
+
+响应的 `accepted=true` 仅在官方响应 `header.header.code=0` 且 `header.status.value=1` 时成立，
+`execution_confirmed` 始终为 false。超时或发送后断线返回 `state=unknown`、`accepted=null`，
+不能据此认定灯光未变，不应盲目重试。`command_sent` 是 true／false／null（不确定）三态。
+`info.hardware_state.state=unknown`：没有已验证的灯带状态回读接口；
+`last_request` 保留请求参数、时间和服务回执，不能作为当前物理灯效。
+没有灯效完成回调、自动恢复功能或 Agent 状态钩子。
+
+官方说明系统会在急停、故障和电源状态变化时下发指示灯效，但应用请求仍可能覆盖这些指示。
+当前没有覆盖所有安全／电源状态的可靠仲裁接口，卡片不声称自动避让；这些状态期间不要执行自定义灯效。
+也不要把 `off`、白灯或 `stop` 当成“交回系统控制／恢复原灯效”的接口。
+
+官方依据：[接口说明](https://github.com/QyroTech/qyro-q1-sdk/blob/main/docs/zh/接口说明.md)、
+[LedStripCommand 定义](https://github.com/QyroTech/qyro-q1-sdk/blob/main/aimdk_msgs/hal/srv/LedStripCommand.srv)。
+
+### LED 独立调试与仓库依赖
+
+`feat/q1-led` 从 `feat/q1-motion-state` 的 `d86273c9` 建立，保留 #584 → #629 → #636 的提交历史。
+LED 增量同时接入 `main.py`、`driver.yaml`、标准 `Dockerfile` 和 `deploy/q1.py` 构建清单，
+未修改任何动作安全门槛。仅推送个人 fork，不更新已有 PR 分支，也不新建 PR。
+未来提交主仓库前应先核对前置 PR 的合并状态，必要时将 LED 增量迁移到已合入的基础上。
+
+机身调试入口 `deploy/led_debug.py` 只注册 `led`，默认端口 `15760`、
+注册标识 `primebot-q1-led-debug`、显示名称“启元 Q1 灯光卡调试”。
+不注册 `preset_postures`、`loco` 或状态卡，不改变共享驱动的端口与注册。
+该卡没有 DDS 输出，独立入口不创建 Core DDS 上下文；厂商接口使用自己的进程和官方 Fast DDS 配置。
+部署前检查端口、Core 标识以及是否已有其他灯光控制实例，避免多个应用轮流修改灯效。
+
+在 `primebot/q1` 目录，以已验证的 Q1 bot 镜像的不可变摘要为基础：
+
+```bash
+docker build -f deploy/Dockerfile.led-debug \
+  --build-arg BASE_IMAGE=<Q1机器人镜像@sha256:摘要> \
+  -t q1-led-debug:<commit> .
+docker run -d --name q1-led-debug-<commit> --network host --restart unless-stopped \
+  -e AGENT_CORE_URL=https://<Core地址>:15678 \
+  -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/phanthy-motus/dds-local.xml \
+  -v /opt/phanthy-motus/dds-local.xml:/opt/phanthy-motus/dds-local.xml:ro \
+  q1-led-debug:<commit>
+```
+
+此镜像是基于 bot 镜像增加 LED 文件的本地调试构建，不是 bot 原始发布镜像。
+只启动此容器即可，不需要停止或替换共享驱动。`CONFIG_PATH` 可指向自定义端口配置。
+正式统一部署时使用标准 Q1 入口，并停用独立 LED 调试实例以免重复暴露同一能力。
+
+本地验证（不连接机器人）：先安装 `tests/requirements.txt`，在 `primebot/q1/tests` 执行
+`python -m unittest test_led -v`。测试覆盖参数边界、官方响应解析、超时不重试、生命周期不写灯、
+并发与停止顺序，以及独立入口不暴露运动工具。实机灯效验收需由现场人员观察；实际运动测试须另行确认。
+
 ## motion_state 机身状态卡片
 
 在 Motus 添加「启元 Q1 探索版 → motion_state」。参照 Bumi 的只读 `sensor` 卡片，
